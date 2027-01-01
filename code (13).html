@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBS Live Caption Mengajar v3</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@800;900&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --chroma-bg: #00ff00;
+      --font-size: 52px;
+      --highlight-color: #ffe600;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--chroma-bg);
+      height: 100vh;
+      width: 100vw;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      padding-bottom: 9vh;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      user-select: none;
+    }
+
+    /* Panel Kontrol */
+    #controls-wrapper {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      z-index: 100;
+      max-width: 96vw;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    #controls-wrapper.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, -20px);
+    }
+
+    #controls {
+      background: #111827;
+      color: #f9fafb;
+      padding: 10px 14px;
+      border-radius: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+      border: 1px solid #374151;
+      font-size: 12px;
+    }
+
+    #status-bar {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      border: 1px solid #334155;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+
+    #status-bar.ok { border-color: #10b981; color: #6ee7b7; }
+    #status-bar.err { border-color: #ef4444; color: #fca5a5; }
+    #status-bar.warn { border-color: #f59e0b; color: #fcd34d; }
+
+    .meter-wrap {
+      width: 64px;
+      height: 8px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    #mic-meter {
+      height: 100%;
+      width: 0%;
+      background: #10b981;
+      transition: width 0.06s linear;
+    }
+
+    .btn {
+      border: none;
+      padding: 7px 11px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+      transition: transform 0.1s ease, background 0.2s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .btn:active { transform: scale(0.96); }
+    .btn-start { background: #10b981; color: #ffffff; }
+    .btn-start.recording { background: #ef4444; }
+    .btn-test { background: #2563eb; color: #ffffff; }
+    .btn-clear { background: #d97706; color: #ffffff; }
+    .btn-secondary { background: #374151; color: #f3f4f6; }
+    .btn-secondary:hover { background: #4b5563; }
+
+    select, input[type="range"] {
+      background: #1f2937;
+      color: #f9fafb;
+      border: 1px solid #4b5563;
+      border-radius: 6px;
+      padding: 5px 7px;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #d1d5db;
+      display: inline-block;
+    }
+
+    .recording .status-dot {
+      background: #ffffff;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+
+    /* Area Stage Stabil (Rata Kiri di dalam wadah tengah agar kata tidak bergeser) */
+    #caption-stage {
+      width: 90%;
+      max-width: 1020px;
+      display: flex;
+      justify-content: center;
+      transition: opacity 0.3s ease;
+    }
+
+    #caption-stage.faded {
+      opacity: 0;
+    }
+
+    #caption-card {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: opacity 0.2s ease;
+    }
+
+    #caption-card.empty {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .caption-line {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      align-items: baseline;
+      gap: 0.26em;
+      line-height: 1.25;
+      font-size: var(--font-size);
+      text-align: left;
+    }
+
+    #prev-line {
+      display: none;
+    }
+
+    body.mode-dual #prev-line:not(:empty) {
+      display: flex;
+      font-size: calc(var(--font-size) * 0.78);
+    }
+
+    /* GAYA 1: POP-UP KREATOR (Solid warna, aman untuk Chroma Key) */
+    body.style-creator .caption-line {
+      font-family: 'Montserrat', sans-serif;
+      font-weight: 900;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    body.style-creator .word {
+      color: #ffffff;
+      -webkit-text-stroke: 3px #000000;
+      paint-order: stroke fill;
+      text-shadow: 0 5px 0 #000000;
+      display: inline-block;
+      transition: color 0.14s ease, transform 0.14s ease;
+    }
+
+    body.style-creator #prev-line .word {
+      color: #cbd5e1;
+      text-shadow: 0 4px 0 #000000;
+    }
+
+    body.style-creator .word.interim {
+      color: #fde68a;
+    }
+
+    body.style-creator .word.active {
+      color: var(--highlight-color);
+      transform: translateY(-2px);
+    }
+
+    /* GAYA 2: MINIMALIS MENGAJAR (Kotak gelap solid, sangat rapi untuk belajar) */
+    body.style-minimal #caption-card {
+      background: #0f172a;
+      border: 3px solid #334155;
+      padding: 20px 30px;
+      border-radius: 20px;
+      box-shadow: 0 8px 0 #020617;
+    }
+
+    body.style-minimal .caption-line {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-weight: 800;
+    }
+
+    body.style-minimal .word {
+      color: #f8fafc;
+      display: inline-block;
+      transition: color 0.14s ease, transform 0.14s ease;
+    }
+
+    body.style-minimal #prev-line .word {
+      color: #94a3b8;
+    }
+
+    body.style-minimal .word.interim {
+      color: #bae6fd;
+    }
+
+    body.style-minimal .word.active {
+      color: #38bdf8;
+      transform: translateY(-2px);
+    }
+
+    /* Animasi kata baru masuk (halus tanpa menggeser kata lama) */
+    .word.pop-in {
+      animation: wordAppear 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+    }
+
+    @keyframes wordAppear {
+      0% { transform: scale(0.82) translateY(8px); }
+      100% { transform: scale(1) translateY(0); }
+    }
+
+    /* Efek singkat saat kata dikoreksi/dicocokkan */
+    .word.matched {
+      animation: wordMatch 0.2s ease;
+    }
+
+    @keyframes wordMatch {
+      0% { transform: translateY(-4px); }
+      100% { transform: translateY(0); }
+    }
+
+    #hint {
+      position: fixed;
+      bottom: 8px;
+      right: 12px;
+      font-size: 11px;
+      color: rgba(0, 0, 0, 0.6);
+      font-weight: 700;
+    }
+
+    #hint.hidden { display: none; }
+  </style>
+</head>
+<body class="style-minimal mode-dual">
+
+  <div id="controls-wrapper">
+    <div id="controls">
+      <button id="toggleBtn" class="btn btn-start">
+        <span class="status-dot"></span>
+        <span id="btnLabel">Mulai Mic</span>
+      </button>
+
+      <button id="testBtn" class="btn btn-test">Tes</button>
+      <button id="clearBtn" class="btn btn-clear">Bersihkan (C)</button>
+
+      <select id="langSelect" title="Bahasa">
+        <option value="id-ID" selected>Indonesia</option>
+        <option value="en-US">English</option>
+      </select>
+
+      <select id="styleSelect" title="Gaya Visual">
+        <option value="style-minimal" selected>Minimalis Mengajar</option>
+        <option value="style-creator">Pop-Up Kreator</option>
+      </select>
+
+      <select id="modeSelect" title="Mode Alur Teks">
+        <option value="mode-dual" selected>2 Baris Stabil</option>
+        <option value="mode-single">Blok Tetap (1 Blok)</option>
+      </select>
+
+      <select id="maxWordsSelect" title="Jumlah Kata per Blok">
+        <option value="6">6 Kata/Blok</option>
+        <option value="8" selected>8 Kata/Blok</option>
+        <option value="12">12 Kata/Blok</option>
+      </select>
+
+      <select id="autoClearSelect" title="Auto-Hilang Saat Diam">
+        <option value="0" selected>Tetap Tampil</option>
+        <option value="6000">Hilang 6 dtk</option>
+        <option value="12000">Hilang 12 dtk</option>
+      </select>
+
+      <select id="bgSelect" title="Warna Chroma Key">
+        <option value="#00ff00" selected>BG Hijau</option>
+        <option value="#ff00ff">BG Magenta</option>
+      </select>
+
+      <label style="display:flex; align-items:center; gap:5px;">
+        Ukuran
+        <input id="sizeRange" type="range" min="32" max="84" value="52" />
+      </label>
+
+      <button id="hideBtn" class="btn btn-secondary">Sembunyikan (H)</button>
+    </div>
+
+    <div id="status-bar">
+      <span id="status-text">Status: Siap — klik "Mulai Mic"</span>
+      <div class="meter-wrap" title="Level Suara Mic">
+        <div id="mic-meter"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="caption-stage">
+    <div id="caption-card" class="empty">
+      <div id="prev-line" class="caption-line"></div>
+      <div id="curr-line" class="caption-line"></div>
+    </div>
+  </div>
+
+  <div id="hint">[H] Sembunyikan panel | [C] Bersihkan teks</div>
+
+  <script>
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const toggleBtn = document.getElementById('toggleBtn');
+    const btnLabel = document.getElementById('btnLabel');
+    const testBtn = document.getElementById('testBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const langSelect = document.getElementById('langSelect');
+    const styleSelect = document.getElementById('styleSelect');
+    const modeSelect = document.getElementById('modeSelect');
+    const maxWordsSelect = document.getElementById('maxWordsSelect');
+    const autoClearSelect = document.getElementById('autoClearSelect');
+    const bgSelect = document.getElementById('bgSelect');
+    const sizeRange = document.getElementById('sizeRange');
+    const hideBtn = document.getElementById('hideBtn');
+    const controlsWrapper = document.getElementById('controls-wrapper');
+    const hint = document.getElementById('hint');
+    const statusBar = document.getElementById('status-bar');
+    const statusText = document.getElementById('status-text');
+    const micMeter = document.getElementById('mic-meter');
+    const captionStage = document.getElementById('caption-stage');
+    const captionCard = document.getElementById('caption-card');
+    const prevLineEl = document.getElementById('prev-line');
+    const currLineEl = document.getElementById('curr-line');
+
+    let recognition = null;
+    let isListening = false;
+    let clearTimer = null;
+    let micStream = null;
+    let audioCtx = null;
+    let meterAnim = null;
+    let networkErrorCount = 0;
+
+    // Buffer kata berkesinambungan (tidak hilang saat jeda napas / auto-restart)
+    let archivedWords = [];
+    let sessionFinalWords = [];
+    let sessionInterimWords = [];
+    let pageStartIndex = 0;
+    let skipArchiveOnEnd = false;
+
+    function setStatus(msg, type = '') {
+      statusText.textContent = msg;
+      statusBar.className = type;
+    }
+
+    function applyBodyClasses() {
+      document.body.className = `${styleSelect.value} ${modeSelect.value}`;
+    }
+
+    if (!SpeechRecognition) {
+      setStatus('ERROR: Browser tidak mendukung Speech API! Buka di Google Chrome / Edge.', 'err');
+    }
+
+    async function startMicMeter() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Browser memblokir akses mikrofon (gunakan HTTPS & Chrome).');
+      }
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const source = audioCtx.createMediaStreamSource(micStream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      function tick() {
+        if (!isListening) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const avg = sum / data.length;
+        micMeter.style.width = Math.min(100, Math.round(avg * 2.2)) + '%';
+        meterAnim = requestAnimationFrame(tick);
+      }
+      tick();
+    }
+
+    function stopMicMeter() {
+      if (meterAnim) cancelAnimationFrame(meterAnim);
+      if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      micMeter.style.width = '0%';
+    }
+
+    // Sinkronisasi DOM per kata: kata yang sudah cocok tetap diam tanpa berkedip
+    function syncLineDOM(container, words, isCurrentLine) {
+      while (container.children.length > words.length) {
+        container.removeChild(container.lastElementChild);
+      }
+
+      words.forEach((item, idx) => {
+        let span = container.children[idx];
+        const isLast = isCurrentLine && idx === words.length - 1;
+
+        if (!span) {
+          span = document.createElement('span');
+          span.className = 'word pop-in';
+          span.textContent = item.text;
+          span.dataset.word = item.text;
+          container.appendChild(span);
+        } else if (span.dataset.word !== item.text) {
+          // Kata diperbarui / dicocokkan ulang di posisinya
+          span.textContent = item.text;
+          span.dataset.word = item.text;
+          span.classList.remove('pop-in', 'matched');
+          void span.offsetWidth;
+          span.classList.add('matched');
+        }
+
+        span.classList.toggle('interim', !item.isFinal);
+        span.classList.toggle('active', isLast);
+      });
+    }
+
+    function renderCaption() {
+      const allWords = [
+        ...archivedWords,
+        ...sessionFinalWords,
+        ...sessionInterimWords
+      ];
+
+      if (allWords.length === 0) {
+        captionCard.classList.add('empty');
+        prevLineEl.innerHTML = '';
+        currLineEl.innerHTML = '';
+        return;
+      }
+
+      captionStage.classList.remove('faded');
+      captionCard.classList.remove('empty');
+
+      const maxWords = parseInt(maxWordsSelect.value, 10);
+
+      // Pindah blok baru hanya jika blok sekarang sudah melewati batas kata
+      while (allWords.length - pageStartIndex > maxWords) {
+        pageStartIndex += maxWords;
+      }
+
+      // Pengaman jika tebakan sementara menyusut melintasi batas blok
+      if (pageStartIndex >= allWords.length) {
+        pageStartIndex = Math.max(0, allWords.length - 1);
+      }
+
+      const prevStart = Math.max(0, pageStartIndex - maxWords);
+      const prevWords = pageStartIndex > 0 ? allWords.slice(prevStart, pageStartIndex) : [];
+      const currWords = allWords.slice(pageStartIndex, pageStartIndex + maxWords);
+
+      syncLineDOM(prevLineEl, prevWords, false);
+      syncLineDOM(currLineEl, currWords, true);
+    }
+
+    function resetClearTimer() {
+      clearTimeout(clearTimer);
+      const delay = parseInt(autoClearSelect.value, 10);
+      if (delay <= 0) return; // Mode "Tetap Tampil"
+
+      clearTimer = setTimeout(() => {
+        captionStage.classList.add('faded');
+        setTimeout(() => {
+          if (captionStage.classList.contains('faded')) {
+            clearCaptions(false);
+          }
+        }, 300);
+      }, delay);
+    }
+
+    function clearCaptions(restartIfListening = true) {
+      clearTimeout(clearTimer);
+      archivedWords = [];
+      sessionFinalWords = [];
+      sessionInterimWords = [];
+      pageStartIndex = 0;
+      captionCard.classList.add('empty');
+      prevLineEl.innerHTML = '';
+      currLineEl.innerHTML = '';
+
+      if (restartIfListening && isListening && recognition) {
+        skipArchiveOnEnd = true;
+        try { recognition.stop(); } catch (_) {}
+      }
+    }
+
+    function initRecognition() {
+      recognition = new SpeechRecognition();
+      recognition.lang = langSelect.value;
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onstart = () => {
+        networkErrorCount = 0;
+        sessionFinalWords = [];
+        sessionInterimWords = [];
+        toggleBtn.classList.add('recording');
+        btnLabel.textContent = 'Stop Mic';
+        setStatus('AKTIF: Mendengarkan (' + langSelect.value + ')...', 'ok');
+      };
+
+      recognition.onresult = (event) => {
+        const finals = [];
+        const interims = [];
+
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          const text = res[0].transcript.trim();
+          if (!text) continue;
+          const parts = text.split(/\s+/).filter(Boolean);
+
+          if (res.isFinal) {
+            parts.forEach(w => finals.push({ text: w, isFinal: true }));
+          } else {
+            parts.forEach(w => interims.push({ text: w, isFinal: false }));
+          }
+        }
+
+        sessionFinalWords = finals;
+        sessionInterimWords = interims;
+
+        renderCaption();
+        resetClearTimer();
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === 'no-speech') return;
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setStatus('ERROR: Izin mic ditolak! Cek ikon gembok di address bar.', 'err');
+          stopListening(false);
+          return;
+        }
+        if (event.error === 'audio-capture') {
+          setStatus('ERROR: Mikrofon tidak terdeteksi.', 'err');
+          stopListening(false);
+          return;
+        }
+        if (event.error === 'network') {
+          networkErrorCount++;
+          setStatus('ERROR NETWORK: Pastikan pakai Google Chrome / Edge & internet stabil.', 'err');
+          if (networkErrorCount >= 2) stopListening(false);
+          return;
+        }
+        setStatus('ERROR Speech: ' + event.error, 'err');
+      };
+
+      recognition.onend = () => {
+        // Simpan kata sesi sebelumnya agar tidak hilang saat Chrome auto-restart
+        if (!skipArchiveOnEnd) {
+          if (sessionFinalWords.length > 0) {
+            archivedWords.push(...sessionFinalWords);
+          }
+          if (sessionInterimWords.length > 0) {
+            archivedWords.push(...sessionInterimWords.map(w => ({ text: w.text, isFinal: true })));
+          }
+
+          // Jaga memori tetap ringan untuk sesi mengajar panjang
+          const maxWords = parseInt(maxWordsSelect.value, 10);
+          if (pageStartIndex >= maxWords * 4) {
+            const trimCount = maxWords * 2;
+            if (trimCount <= archivedWords.length) {
+              archivedWords.splice(0, trimCount);
+              pageStartIndex -= trimCount;
+            }
+          }
+        }
+
+        sessionFinalWords = [];
+        sessionInterimWords = [];
+        skipArchiveOnEnd = false;
+
+        if (isListening) {
+          try {
+            recognition.start();
+          } catch (_) {
+            setTimeout(() => {
+              if (isListening) {
+                try { recognition.start(); } catch (_) {}
+              }
+            }, 350);
+          }
+        } else {
+          toggleBtn.classList.remove('recording');
+          btnLabel.textContent = 'Mulai Mic';
+        }
+      };
+    }
+
+    async function startListening() {
+      if (!SpeechRecognition) {
+        setStatus('ERROR: Wajib buka di Google Chrome atau Microsoft Edge!', 'err');
+        return;
+      }
+
+      setStatus('Meminta izin mikrofon...', 'warn');
+      isListening = true;
+
+      try {
+        await startMicMeter();
+      } catch (err) {
+        isListening = false;
+        setStatus('ERROR MIC: ' + (err.message || err.name), 'err');
+        return;
+      }
+
+      try {
+        initRecognition();
+        recognition.start();
+      } catch (err) {
+        isListening = false;
+        stopMicMeter();
+        setStatus('ERROR START: ' + err.message, 'err');
+      }
+    }
+
+    function stopListening(resetStatus = true) {
+      isListening = false;
+      if (recognition) {
+        try { recognition.stop(); } catch (_) {}
+      }
+      stopMicMeter();
+      toggleBtn.classList.remove('recording');
+      btnLabel.textContent = 'Mulai Mic';
+      if (resetStatus) setStatus('Status: Berhenti — teks tetap ditahan di layar');
+    }
+
+    toggleBtn.addEventListener('click', () => {
+      if (isListening) stopListening(true);
+      else startListening();
+    });
+
+    clearBtn.addEventListener('click', () => clearCaptions(true));
+
+    // Simulasi tes dengan mekanik pencocokan kata
+    let testInterval = null;
+    testBtn.addEventListener('click', () => {
+      clearInterval(testInterval);
+      clearCaptions(false);
+      const steps = [
+        [{ text: 'Halo', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: false }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: false }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }, { text: 'belajar', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }, { text: 'belajar', isFinal: true }, { text: 'materi', isFinal: false }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }, { text: 'belajar', isFinal: true }, { text: 'materi', isFinal: true }, { text: 'pecahan', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }, { text: 'belajar', isFinal: true }, { text: 'materi', isFinal: true }, { text: 'pecahan', isFinal: true }, { text: 'dengan', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }, { text: 'belajar', isFinal: true }, { text: 'materi', isFinal: true }, { text: 'pecahan', isFinal: true }, { text: 'dengan', isFinal: true }, { text: 'cara', isFinal: true }],
+        [{ text: 'Halo', isFinal: true }, { text: 'semuanya', isFinal: true }, { text: 'hari', isFinal: true }, { text: 'ini', isFinal: true }, { text: 'kita', isFinal: true }, { text: 'belajar', isFinal: true }, { text: 'materi', isFinal: true }, { text: 'pecahan', isFinal: true }, { text: 'dengan', isFinal: true }, { text: 'cara', isFinal: true }, { text: 'yang', isFinal: true }, { text: 'mudah', isFinal: true }]
+      ];
+      let idx = 0;
+      setStatus('Menjalankan simulasi pencocokan kata...', 'ok');
+      testInterval = setInterval(() => {
+        archivedWords = steps[idx];
+        renderCaption();
+        resetClearTimer();
+        idx++;
+        if (idx >= steps.length) {
+          clearInterval(testInterval);
+          if (!isListening) setStatus('Tes selesai! Coba klik "Mulai Mic".', 'ok');
+        }
+      }, 320);
+    });
+
+    langSelect.addEventListener('change', () => {
+      if (isListening && recognition) recognition.stop();
+    });
+
+    styleSelect.addEventListener('change', applyBodyClasses);
+    modeSelect.addEventListener('change', applyBodyClasses);
+    maxWordsSelect.addEventListener('change', () => {
+      pageStartIndex = Math.max(0, archivedWords.length + sessionFinalWords.length - parseInt(maxWordsSelect.value, 10));
+      renderCaption();
+    });
+
+    bgSelect.addEventListener('change', () => {
+      document.documentElement.style.setProperty('--chroma-bg', bgSelect.value);
+    });
+
+    sizeRange.addEventListener('input', () => {
+      document.documentElement.style.setProperty('--font-size', sizeRange.value + 'px');
+    });
+
+    function toggleControls() {
+      controlsWrapper.classList.toggle('hidden');
+      hint.classList.toggle('hidden');
+    }
+
+    hideBtn.addEventListener('click', toggleControls);
+
+    document.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'h') toggleControls();
+      if (k === 'c') clearCaptions(true);
+    });
+  </script>
+</body>
+</html>
